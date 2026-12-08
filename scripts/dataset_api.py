@@ -1,47 +1,51 @@
-"""Download a CSV dataset from a caller-provided HTTP(S) URL."""
+import time
+import requests
+import pandas as pd
 
-import argparse
-from pathlib import Path
-from urllib.parse import urlparse
-from urllib.request import urlopen
+CITIES = {
+    "Lahore": (31.5204, 74.3587),
+    "Faisalabad": (31.4504, 73.1350),
+    "Multan": (30.1575, 71.5249),
+    "Sialkot": (32.4945, 74.5229),
+    "Gujranwala": (32.1877, 74.1945),
+    "Islamabad": (33.6844, 73.0479),
+    "Peshawar": (34.0151, 71.5249),
+    "Karachi": (24.8607, 67.0011),
+    "Hyderabad": (25.3960, 68.3578),
+    "Quetta": (30.1798, 66.9750),
+}
 
+START_DATE = "2022-08-05"
+END_DATE = "2026-02-18"
+all_dfs = []
 
-DEFAULT_OUTPUT = (
-    Path(__file__).resolve().parents[1]
-    / "data"
-    / "processed"
-    / "pakistan_10cities_engineered.csv"
-)
-
-
-def download_csv(url: str, output: Path = DEFAULT_OUTPUT) -> Path:
-    """Download a CSV from an HTTP(S) URL and return its destination path."""
-    if urlparse(url).scheme not in {"http", "https"}:
-        raise ValueError("The dataset URL must use HTTP or HTTPS.")
-
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with urlopen(url, timeout=30) as response:
-        output.write_bytes(response.read())
-    return output
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("url", help="HTTP(S) URL of a CSV dataset")
-    parser.add_argument(
-        "--output",
-        type=Path,
-        default=DEFAULT_OUTPUT,
-        help=f"destination path (default: {DEFAULT_OUTPUT})",
+for city, (lat, lon) in CITIES.items():
+    aq_url = (
+        f"https://air-quality-api.open-meteo.com/v1/air-quality?"
+        f"latitude={lat}&longitude={lon}&start_date={START_DATE}&end_date={END_DATE}"
+        f"&hourly=pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,sulphur_dioxide,ozone,dust,us_aqi"
+        f"&timezone=Asia%2FKarachi"
     )
-    args = parser.parse_args()
+    wx_url = (
+        f"https://archive-api.open-meteo.com/v1/archive?"
+        f"latitude={lat}&longitude={lon}&start_date={START_DATE}&end_date={END_DATE}"
+        f"&daily=temperature_2m_mean,relative_humidity_2m_mean,precipitation_sum,wind_speed_10m_max,surface_pressure_mean"
+        f"&timezone=Asia%2FKarachi"
+    )
+    aq_json = requests.get(aq_url, timeout=30).json()["hourly"]
+    wx_json = requests.get(wx_url, timeout=30).json()["daily"]
 
-    try:
-        destination = download_csv(args.url, args.output)
-    except (OSError, ValueError) as error:
-        parser.error(str(error))
-    print(f"Downloaded dataset to {destination}")
+    df_aq = pd.DataFrame(aq_json)
+    df_aq["date"] = pd.to_datetime(df_aq["time"]).dt.strftime("%Y-%m-%d")
+    df_aq_daily = df_aq.groupby("date", as_index=False).mean(numeric_only=True)
 
+    df_wx = pd.DataFrame(wx_json).rename(columns={"time": "date"})
+    merged = pd.merge(df_aq_daily, df_wx, on="date", how="inner")
+    merged.insert(1, "city", city)
+    all_dfs.append(merged)
+    print(f"Fetched {city}: {len(merged)} days")
+    time.sleep(0.5)
 
-if __name__ == "__main__":
-    main()
+df_10 = pd.concat(all_dfs, ignore_index=True)
+df_10.to_csv("pakistan_10cities_openmeteo_2022_2026.csv", index=False)
+print("Saved final shape:", df_10.shape)
