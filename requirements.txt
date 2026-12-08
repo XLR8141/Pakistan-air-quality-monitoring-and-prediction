@@ -1,2 +1,7 @@
-pandas==2.3.3
-streamlit==1.52.2
+numpy
+pandas
+scikit-learn
+streamlit
+plotly
+matplotlib
+seaborn
